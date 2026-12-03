@@ -11,7 +11,11 @@ using Claude (`claude-sonnet-5-5`) through the Anthropic Python SDK. It reads on
 
 - `run(task: str, workdir: str | None = None) -> dict` runs the agent loop and returns
   `{"content", "stop_reason", "workdir", "tests_passed", "tests_output", "tool_calls"}`.
-- CLI: `python agent/agent.py "fix the failing tests"` prints the same result as JSON.
+- CLI: `python agent/agent.py "fix the failing tests"` prints Claude's summary and the final
+  test result; `--json` prints the full result instead.
+- With no task argument, the CLI reads the task from stdin: plain text, or the FutureAGI turn
+  envelope as JSON (`new_message.content`, else the last user message in `messages`).
+  One run is capped at 20 model turns and about 90 seconds.
 
 With no `--workdir`, each run works on a fresh copy of `project/` in a temporary folder,
 so the bundled project keeps its bugs. Pass `--workdir <folder>` to work on another project.

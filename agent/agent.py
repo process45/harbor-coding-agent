@@ -4,12 +4,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import anthropic
 
 MODEL = "claude-sonnet-5-5"
-MAX_TURNS = 30
+MAX_TURNS = 20
+TIME_BUDGET_SECONDS = 90
 BUNDLED_PROJECT = Path(__file__).resolve().parent.parent / "project"
 
 SYSTEM_PROMPT = (
@@ -128,8 +130,12 @@ def run(task: str, workdir: str | None = None) -> dict:
     tool_calls = []
     final_text = ""
     stop_reason = None
+    started = time.monotonic()
 
     for _ in range(MAX_TURNS):
+        if time.monotonic() - started > TIME_BUDGET_SECONDS:
+            stop_reason = "time_budget"
+            break
         response = client.messages.create(
             model=MODEL,
             max_tokens=16000,
@@ -173,12 +179,41 @@ def run(task: str, workdir: str | None = None) -> dict:
     }
 
 
+def task_from_input(raw: str) -> str:
+    raw = raw.strip()
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(payload, dict):
+        return raw
+    new_message = payload.get("new_message")
+    if isinstance(new_message, dict) and new_message.get("content"):
+        return str(new_message["content"])
+    if isinstance(new_message, str) and new_message:
+        return new_message
+    for message in reversed(payload.get("messages") or []):
+        if isinstance(message, dict) and message.get("role") == "user" and message.get("content"):
+            return str(message["content"])
+    return str(payload.get("task") or "")
+
+
+def summary(result: dict) -> str:
+    status = "pass" if result["tests_passed"] else "fail"
+    return f"{result['content'].strip()}\n\nTests: {status}."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Fix small bugs in a Python project with Claude.")
-    parser.add_argument("task", help="What to fix, in plain words.")
+    parser.add_argument("task", nargs="?", help="What to fix, in plain words. Read from stdin when left out.")
     parser.add_argument("--workdir", help="Project folder to work in. Defaults to a fresh copy of the bundled project.")
+    parser.add_argument("--json", action="store_true", help="Print the full result as JSON.")
     args = parser.parse_args()
-    print(json.dumps(run(args.task, args.workdir), indent=2))
+    task = args.task if args.task else task_from_input(sys.stdin.read())
+    if not task:
+        parser.error("give a task as an argument or on stdin")
+    result = run(task, args.workdir)
+    print(json.dumps(result, indent=2) if args.json else summary(result))
 
 
 if __name__ == "__main__":
